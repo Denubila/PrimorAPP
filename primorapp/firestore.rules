@@ -1,0 +1,75 @@
+rules_version = '2';
+
+// Reglas de PrimorAPP (ver docs/ESPECIFICACION.md, sección 3).
+// Roles: 'dueno' (todo) y 'admin' (operación diaria). Solo usuarios con
+// documento usuarios/{uid} y activo == true pueden usar la app.
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function autenticado() {
+      return request.auth != null;
+    }
+
+    function rutaPerfil() {
+      return /databases/$(db)/documents/usuarios/$(request.auth.uid);
+    }
+
+    function perfil() {
+      return get(rutaPerfil()).data;
+    }
+
+    function activo() {
+      return autenticado()
+        && exists(rutaPerfil())
+        && perfil().activo == true;
+    }
+
+    function esDueno() {
+      return activo() && perfil().rol == 'dueno';
+    }
+
+    function soloCambia(campos) {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(campos);
+    }
+
+    match /usuarios/{uid} {
+      // Cada usuario puede leer su propio perfil aunque esté inactivo o
+      // incompleto: así la app puede mostrarle por qué no tiene acceso.
+      allow read: if activo() || (autenticado() && request.auth.uid == uid);
+      allow write: if esDueno();
+    }
+
+    match /configuracion/{doc} {
+      allow read: if activo();
+      allow write: if esDueno();
+    }
+
+    match /modistas/{id} {
+      allow read: if activo();
+      allow write: if esDueno();
+    }
+
+    match /clientes/{id} {
+      allow read, create, update: if activo();
+      allow delete: if esDueno();
+    }
+
+    match /trabajos/{id} {
+      allow read, create, update: if activo();
+      allow delete: if esDueno();
+    }
+
+    match /movimientos/{id} {
+      allow read, create: if activo();
+      // Los movimientos no se editan ni se borran: solo se anulan.
+      allow update: if activo() && soloCambia(['anulado', 'motivoAnulacion']);
+      allow delete: if false;
+    }
+
+    // Cualquier otra ruta queda cerrada.
+    match /{documento=**} {
+      allow read, write: if false;
+    }
+  }
+}
